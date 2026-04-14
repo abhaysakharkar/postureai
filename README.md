@@ -1,4 +1,5 @@
 # 🧍 PostureAI
+Stop slouching at your desk. PostureAI watches your posture through your webcam in real-time, tracks head, shoulders and spine, and sends desktop notifications when you've been sitting badly — even when the browser is in the background.
 
 > Real-time posture monitor that runs **100% locally in your browser** — no API key, no cloud, no data sent anywhere.
 
