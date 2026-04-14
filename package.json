@@ -1,0 +1,29 @@
+{
+  "name": "postureai",
+  "version": "1.0.0",
+  "description": "Real-time posture monitor using MediaPipe Pose — runs 100% locally in your browser with OS-level desktop notifications",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev":   "node server.js"
+  },
+  "keywords": [
+    "posture",
+    "mediapipe",
+    "pose-detection",
+    "webcam",
+    "health",
+    "ergonomics",
+    "service-worker",
+    "notifications",
+    "real-time",
+    "browser",
+    "no-api-key"
+  ],
+  "author": "Your Name",
+  "license": "MIT",
+  "engines": {
+    "node": ">=14.0.0"
+  },
+  "dependencies": {}
+}

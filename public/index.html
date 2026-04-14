@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PostureAI — Full Body Posture Monitor</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Outfit:wght@300;400;500;600;700;800&display=swap');
+
+  :root {
+    --bg:      #07080f;
+    --panel:   #0e0f1a;
+    --card:    #13141f;
+    --border:  #1e2035;
+    --border2: #262840;
+    --good:    #00e5a0;
+    --warn:    #f5c842;
+    --bad:     #ff4d6d;
+    --blue:    #4d9fff;
+    --text:    #dde0f0;
+    --muted:   #545870;
+    --muted2:  #373952;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background:var(--bg); color:var(--text); font-family:'Outfit',sans-serif; min-height:100vh; overflow-x:hidden; }
+  body::after {
+    content:''; position:fixed; inset:0; z-index:0; pointer-events:none;
+    background:
+      radial-gradient(ellipse 60% 40% at 15% 20%, rgba(77,159,255,.06) 0%, transparent 70%),
+      radial-gradient(ellipse 50% 60% at 85% 80%, rgba(0,229,160,.05) 0%, transparent 70%);
+  }
+  .root { position:relative; z-index:1; display:flex; flex-direction:column; min-height:100vh; }
+
+  /* ── TOP BAR ── */
+  .topbar {
+    display:flex; align-items:center; justify-content:space-between;
+    padding:14px 28px; border-bottom:1px solid var(--border);
+    background:rgba(14,15,26,.88); backdrop-filter:blur(14px);
+    position:sticky; top:0; z-index:100;
+  }
+  .brand { display:flex; align-items:center; gap:11px; }
+  .brand-mark { width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,#4d9fff,#00e5a0); display:flex; align-items:center; justify-content:center; font-size:18px; }
+  .brand-name { font-size:18px; font-weight:800; letter-spacing:-.3px; }
+  .brand-name em { font-style:normal; color:var(--good); }
+  .topbar-right { display:flex; align-items:center; gap:10px; }
+  .badge { display:flex; align-items:center; gap:7px; font-family:'DM Mono',monospace; font-size:11px; color:var(--muted); background:var(--panel); border:1px solid var(--border); border-radius:100px; padding:6px 14px; }
+  .badge-dot { width:7px; height:7px; border-radius:50%; background:var(--muted2); transition:background .4s,box-shadow .4s; }
+  .badge-dot.on   { background:var(--good); box-shadow:0 0 8px var(--good); animation:pulse 2s infinite; }
+  .badge-dot.scan { background:var(--blue); box-shadow:0 0 8px var(--blue); animation:pulse .8s infinite; }
+  .badge-dot.warn { background:var(--warn); box-shadow:0 0 8px var(--warn); animation:pulse 1.2s infinite; }
+  .badge-dot.bad  { background:var(--bad);  box-shadow:0 0 8px var(--bad);  animation:pulse .5s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+  .worker-pill { display:none; align-items:center; gap:6px; font-family:'DM Mono',monospace; font-size:10px; color:var(--blue); background:rgba(77,159,255,.1); border:1px solid rgba(77,159,255,.2); border-radius:100px; padding:5px 12px; }
+  .worker-pill.active { display:flex; }
+  .worker-dot { width:6px; height:6px; border-radius:50%; background:var(--blue); animation:pulse .9s infinite; }
+
+  /* ── ALERT BANNER + PROGRESS ── */
+  #alertBanner { display:none; padding:10px 20px; text-align:center; font-size:13px; font-weight:600; animation:bannerPulse 1.8s ease-in-out infinite; }
+  @keyframes bannerPulse { 0%,100%{opacity:1} 50%{opacity:.6} }
+  #sustainedBar { display:none; height:3px; background:var(--border2); }
+  #sustainedFill { height:100%; width:0%; background:var(--bad); transition:width .5s linear,background .5s; }
+
+  /* ── MAIN LAYOUT ── */
+  .main { display:grid; grid-template-columns:1fr 360px; gap:0; flex:1; }
+  @media(max-width:860px){ .main{grid-template-columns:1fr;} }
+
+  /* ── VIDEO PANEL ── */
+  .video-panel { border-right:1px solid var(--border); display:flex; flex-direction:column; }
+  .vp-header { display:flex; align-items:center; justify-content:space-between; padding:13px 20px; border-bottom:1px solid var(--border); }
+  .vp-left { display:flex; align-items:center; gap:10px; }
+  .section-label { font-size:11px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:1.2px; }
+  .controls { display:flex; gap:8px; }
+  .btn { font-family:'Outfit',sans-serif; font-weight:600; font-size:13px; padding:8px 18px; border-radius:9px; border:none; cursor:pointer; transition:all .2s; }
+  .btn-start { background:linear-gradient(135deg,#4d9fff,#00e5a0); color:#07080f; }
+  .btn-start:hover { transform:translateY(-1px); box-shadow:0 4px 20px rgba(77,159,255,.35); }
+  .btn-stop { background:rgba(255,77,109,.12); border:1px solid rgba(255,77,109,.25); color:var(--bad); }
+  .btn-stop:hover { background:rgba(255,77,109,.22); }
+
+  .video-container { position:relative; flex:1; background:#000; display:flex; align-items:center; justify-content:center; min-height:380px; overflow:hidden; }
+  #videoEl { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); display:none; }
+  #canvasEl { position:absolute; inset:0; width:100%; height:100%; transform:scaleX(-1); display:none; }
+
+  .start-screen { display:flex; flex-direction:column; align-items:center; gap:18px; color:var(--muted); text-align:center; padding:60px 40px; }
+  .start-icon  { font-size:56px; opacity:.3; }
+  .start-title { font-size:20px; font-weight:700; color:var(--text); opacity:.5; }
+  .start-sub   { font-size:14px; line-height:1.6; max-width:340px; }
+
+  /* Body zone legend overlay */
+  .zone-legend {
+    position:absolute; top:14px; right:14px;
+    background:rgba(7,8,15,.8); border:1px solid var(--border);
+    border-radius:10px; padding:8px 12px; display:none; flex-direction:column; gap:5px;
+  }
+  .zone-row { display:flex; align-items:center; gap:7px; font-size:11px; color:var(--muted); font-family:'DM Mono',monospace; }
+  .zone-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+
+  .sustained-overlay {
+    position:absolute; top:14px; left:50%; transform:translateX(-50%);
+    background:rgba(255,77,109,.15); border:1px solid rgba(255,77,109,.3);
+    border-radius:100px; padding:5px 16px;
+    font-family:'DM Mono',monospace; font-size:12px; color:var(--bad);
+    display:none; align-items:center; gap:8px; white-space:nowrap;
+  }
+  .so-dot { width:7px; height:7px; border-radius:50%; background:var(--bad); animation:pulse .6s infinite; }
+
+  .hud {
+    position:absolute; bottom:14px; left:14px;
+    background:rgba(7,8,15,.78); border:1px solid var(--border); border-radius:10px; padding:7px 12px;
+    font-family:'DM Mono',monospace; font-size:11px; color:var(--muted); display:none; flex-direction:column; gap:4px;
+  }
+  .hud span { color:var(--text); }
+
+  /* ── SCORE STRIP ── */
+  .score-strip { display:none; align-items:center; gap:16px; padding:12px 20px; border-top:1px solid var(--border); background:var(--panel); }
+  .score-label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:1px; white-space:nowrap; }
+  .score-track { flex:1; height:6px; background:var(--border2); border-radius:100px; overflow:hidden; }
+  .score-fill  { height:100%; border-radius:100px; width:0%; transition:width .9s cubic-bezier(.34,1.56,.64,1),background .6s; }
+  .score-num   { font-family:'DM Mono',monospace; font-size:18px; font-weight:500; min-width:52px; text-align:right; transition:color .6s; }
+
+  /* ── SIDEBAR ── */
+  .sidebar { display:flex; flex-direction:column; overflow-y:auto; max-height:calc(100vh - 68px); }
+  .sb-section { border-bottom:1px solid var(--border); }
+  .sb-head { padding:14px 18px 10px; font-size:10px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:1.4px; }
+
+  /* Ring */
+  .score-ring-wrap { padding:10px 18px 18px; display:flex; align-items:center; gap:18px; }
+  .ring-svg { flex-shrink:0; }
+  .ring-bg   { fill:none; stroke:var(--border2); stroke-width:6; }
+  .ring-fill { fill:none; stroke:var(--good); stroke-width:6; stroke-linecap:round; stroke-dasharray:226; stroke-dashoffset:226; transform:rotate(-90deg); transform-origin:50% 50%; transition:stroke-dashoffset 1s cubic-bezier(.34,1.56,.64,1),stroke .6s; }
+  .ring-text { font-family:'DM Mono',monospace; font-size:22px; fill:var(--text); font-weight:500; }
+  .ring-sub  { font-size:10px; fill:var(--muted); }
+  .posture-verdict { flex:1; }
+  .verdict-title { font-size:20px; font-weight:800; color:var(--muted); transition:color .5s; margin-bottom:5px; }
+  .verdict-desc  { font-size:13px; color:var(--muted); line-height:1.55; }
+
+  /* Checkpoints — grouped by zone */
+  .zone-group { padding:4px 18px 6px; }
+  .zone-group-label {
+    font-size:10px; font-weight:700; color:var(--muted2);
+    text-transform:uppercase; letter-spacing:1px;
+    padding:6px 0 6px; border-top:1px solid var(--border); margin-top:2px;
+    display:flex; align-items:center; gap:7px;
+  }
+  .zone-group-label:first-child { border-top:none; }
+  .zone-pip { width:7px; height:7px; border-radius:50%; background:var(--blue); }
+
+  .chk {
+    display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:10px;
+    background:var(--card); border:1px solid var(--border); font-size:13px;
+    transition:border-color .4s,background .4s; margin-bottom:5px;
+  }
+  .chk:last-child { margin-bottom:0; }
+  .chk.ok   { border-color:rgba(0,229,160,.2);  background:rgba(0,229,160,.04); }
+  .chk.warn { border-color:rgba(245,200,66,.2); background:rgba(245,200,66,.04); }
+  .chk.bad  { border-color:rgba(255,77,109,.2); background:rgba(255,77,109,.04); }
+  .chk-icon { font-size:15px; flex-shrink:0; }
+  .chk-info { flex:1; }
+  .chk-name { font-size:12px; font-weight:600; color:var(--text); }
+  .chk-val  { font-size:11px; color:var(--muted); font-family:'DM Mono',monospace; margin-top:1px; }
+  .chk-badge { font-size:10px; font-weight:700; padding:3px 8px; border-radius:100px; font-family:'DM Mono',monospace; text-transform:uppercase; letter-spacing:.5px; }
+  .chk-badge.ok   { background:rgba(0,229,160,.15); color:var(--good); }
+  .chk-badge.warn { background:rgba(245,200,66,.15); color:var(--warn); }
+  .chk-badge.bad  { background:rgba(255,77,109,.15); color:var(--bad); }
+
+  /* Stats */
+  .stat-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:4px 18px 16px; }
+  .stat-box  { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; }
+  .stat-v    { font-family:'DM Mono',monospace; font-size:22px; font-weight:500; color:var(--blue); }
+  .stat-l    { font-size:11px; color:var(--muted); margin-top:2px; }
+  .stat-box.good-box .stat-v { color:var(--good); }
+  .stat-box.bad-box  .stat-v { color:var(--bad); }
+
+  /* Monitor */
+  .monitor-section { padding:4px 18px 16px; }
+  .toggle-row { display:flex; align-items:center; justify-content:space-between; padding:10px 0; border-top:1px solid var(--border); }
+  .toggle-row:first-child { border-top:none; }
+  .tl { font-size:13px; font-weight:500; }
+  .ts { font-size:11px; color:var(--muted); margin-top:2px; }
+  .switch { position:relative; width:42px; height:23px; flex-shrink:0; }
+  .switch input { opacity:0; width:0; height:0; position:absolute; }
+  .track { position:absolute; inset:0; background:var(--border2); border-radius:100px; cursor:pointer; transition:.3s; }
+  .track::after { content:''; position:absolute; left:3px; top:3px; width:17px; height:17px; background:#fff; border-radius:50%; transition:.3s; }
+  .switch input:checked + .track { background:var(--good); }
+  .switch input:checked + .track::after { transform:translateX(19px); }
+  .slider-row { display:flex; align-items:center; justify-content:space-between; padding:10px 0; border-top:1px solid var(--border); }
+  .slider-wrap { display:flex; align-items:center; gap:8px; }
+  input[type=range] { -webkit-appearance:none; width:90px; height:4px; background:var(--border2); border-radius:100px; outline:none; cursor:pointer; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; background:var(--good); border-radius:50%; }
+  .slider-val { font-family:'DM Mono',monospace; font-size:11px; color:var(--blue); min-width:30px; text-align:right; }
+
+  /* Tips */
+  .tips { padding:4px 18px 18px; display:flex; flex-direction:column; gap:7px; }
+  .tip  { display:flex; gap:10px; font-size:12px; color:var(--muted); line-height:1.55; }
+  .tip-n { font-family:'DM Mono',monospace; font-size:10px; color:var(--blue); background:rgba(77,159,255,.12); border-radius:5px; padding:2px 6px; flex-shrink:0; margin-top:1px; }
+
+  /* Toasts */
+  #toasts { position:fixed; bottom:22px; right:22px; z-index:9999; display:flex; flex-direction:column-reverse; gap:10px; pointer-events:none; }
+  .toast { background:var(--card); border:1px solid var(--border2); border-radius:14px; padding:12px 16px; min-width:270px; max-width:340px; box-shadow:0 12px 40px rgba(0,0,0,.6); pointer-events:all; animation:toastUp .4s cubic-bezier(.34,1.56,.64,1); display:flex; gap:12px; align-items:flex-start; }
+  @keyframes toastUp { from{opacity:0;transform:translateY(14px) scale(.95)} to{opacity:1;transform:none} }
+  .toast-ico   { font-size:18px; flex-shrink:0; margin-top:1px; }
+  .toast-title { font-size:13px; font-weight:700; margin-bottom:3px; }
+  .toast-body  { font-size:12px; color:var(--muted); line-height:1.4; }
+</style>
+</head>
+<body>
+<div class="root">
+
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-mark">🧍</div>
+      <div class="brand-name">Posture<em>AI</em></div>
+    </div>
+    <div class="topbar-right">
+      <div class="worker-pill" id="workerPill"><div class="worker-dot"></div><span>Background worker active</span></div>
+      <div class="badge"><div class="badge-dot" id="bdot"></div><span id="blabel">Offline</span></div>
+    </div>
+  </div>
+
+  <div id="alertBanner"></div>
+  <div id="sustainedBar"><div id="sustainedFill"></div></div>
+
+  <div class="main">
+
+    <!-- Video Panel -->
+    <div class="video-panel">
+      <div class="vp-header">
+        <div class="vp-left"><span class="section-label">Live Feed</span></div>
+        <div class="controls">
+          <button class="btn btn-start" id="startBtn" onclick="startCamera()">▶ Start Camera</button>
+          <button class="btn btn-stop"  id="stopBtn"  onclick="stopCamera()" style="display:none">■ Stop</button>
+        </div>
+      </div>
+
+      <div class="video-container">
+        <div class="start-screen" id="startScreen">
+          <div class="start-icon">🧍</div>
+          <div class="start-title">No Camera Feed</div>
+          <div class="start-sub">Real-time detection of head, neck, both shoulders, shoulder rounding, spine lean and torso posture. No API key — 100% local.</div>
+        </div>
+        <video id="videoEl" autoplay muted playsinline></video>
+        <canvas id="canvasEl"></canvas>
+
+        <!-- Zone colour legend -->
+        <div class="zone-legend" id="zoneLegend">
+          <div class="zone-row"><div class="zone-dot" style="background:#4d9fff"></div>Head / Neck</div>
+          <div class="zone-row"><div class="zone-dot" style="background:#f5c842"></div>Shoulders</div>
+          <div class="zone-row"><div class="zone-dot" style="background:#c87cff"></div>Spine / Torso</div>
+          <div class="zone-row"><div class="zone-dot" style="background:#00e5a0"></div>Good landmark</div>
+        </div>
+
+        <div class="sustained-overlay" id="sustainedOverlay">
+          <div class="so-dot"></div><span id="sustainedLabel">Bad posture for 0s</span>
+        </div>
+
+        <div class="hud" id="hud">
+          <div>Confidence&nbsp;<span id="confVal">—</span>&nbsp; | &nbsp;FPS&nbsp;<span id="fpsVal">—</span></div>
+          <div id="workerHud" style="color:var(--blue);display:none">⚡ Background worker running</div>
+        </div>
+      </div>
+
+      <div class="score-strip" id="scoreStrip">
+        <span class="score-label">Posture Score</span>
+        <div class="score-track"><div class="score-fill" id="scoreFill"></div></div>
+        <span class="score-num" id="scoreNum">—</span>
+      </div>
+    </div>
+
+    <!-- Sidebar -->
+    <div class="sidebar">
+
+      <!-- Overall status -->
+      <div class="sb-section">
+        <div class="sb-head">Overall Status</div>
+        <div class="score-ring-wrap">
+          <svg class="ring-svg" width="80" height="80" viewBox="0 0 80 80">
+            <circle class="ring-bg"   cx="40" cy="40" r="36"/>
+            <circle class="ring-fill" id="ringFill" cx="40" cy="40" r="36"/>
+            <text class="ring-text" x="40" y="44" text-anchor="middle" id="ringNum">—</text>
+            <text class="ring-sub"  x="40" y="56" text-anchor="middle">score</text>
+          </svg>
+          <div class="posture-verdict">
+            <div class="verdict-title" id="verdictTitle">Waiting…</div>
+            <div class="verdict-desc"  id="verdictDesc">Start camera to begin real-time analysis of head, shoulders and spine.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Checkpoints grouped by zone -->
+      <div class="sb-section">
+        <div class="sb-head">Body Checkpoints</div>
+
+        <!-- HEAD & NECK -->
+        <div class="zone-group">
+          <div class="zone-group-label"><div class="zone-pip" style="background:#4d9fff"></div>Head &amp; Neck</div>
+          <div class="chk" id="chk-headtilt">  <span class="chk-icon">🗣️</span><div class="chk-info"><div class="chk-name">Head Tilt</div>        <div class="chk-val" id="cv-headtilt">—</div></div>  <span class="chk-badge" id="cb-headtilt">—</span></div>
+          <div class="chk" id="chk-fwdhead">   <span class="chk-icon">↔️</span><div class="chk-info"><div class="chk-name">Forward Head</div>     <div class="chk-val" id="cv-fwdhead">—</div></div>   <span class="chk-badge" id="cb-fwdhead">—</span></div>
+          <div class="chk" id="chk-neckangle"> <span class="chk-icon">📐</span><div class="chk-info"><div class="chk-name">Neck Angle</div>       <div class="chk-val" id="cv-neckangle">—</div></div> <span class="chk-badge" id="cb-neckangle">—</span></div>
+          <div class="chk" id="chk-earshldr">  <span class="chk-icon">👁️</span><div class="chk-info"><div class="chk-name">Ear–Shoulder Align</div><div class="chk-val" id="cv-earshldr">—</div></div>  <span class="chk-badge" id="cb-earshldr">—</span></div>
+        </div>
+
+        <!-- SHOULDERS -->
+        <div class="zone-group">
+          <div class="zone-group-label"><div class="zone-pip" style="background:#f5c842"></div>Shoulders</div>
+          <div class="chk" id="chk-shldrlevel">  <span class="chk-icon">⚖️</span><div class="chk-info"><div class="chk-name">Shoulder Level</div>     <div class="chk-val" id="cv-shldrlevel">—</div></div>  <span class="chk-badge" id="cb-shldrlevel">—</span></div>
+          <div class="chk" id="chk-shldrelev">   <span class="chk-icon">🔺</span><div class="chk-info"><div class="chk-name">Shoulder Elevation</div>  <div class="chk-val" id="cv-shldrelev">—</div></div>   <span class="chk-badge" id="cb-shldrelev">—</span></div>
+          <div class="chk" id="chk-shldrwidth">  <span class="chk-icon">📏</span><div class="chk-info"><div class="chk-name">Shoulder Rounding</div>   <div class="chk-val" id="cv-shldrwidth">—</div></div>  <span class="chk-badge" id="cb-shldrwidth">—</span></div>
+        </div>
+
+        <!-- SPINE & TORSO -->
+        <div class="zone-group">
+          <div class="zone-group-label"><div class="zone-pip" style="background:#c87cff"></div>Spine &amp; Torso</div>
+          <div class="chk" id="chk-spinelean">   <span class="chk-icon">🦴</span><div class="chk-info"><div class="chk-name">Spine Lean</div>          <div class="chk-val" id="cv-spinelean">—</div></div>   <span class="chk-badge" id="cb-spinelean">—</span></div>
+          <div class="chk" id="chk-torsovert">   <span class="chk-icon">🧱</span><div class="chk-info"><div class="chk-name">Torso Vertical</div>      <div class="chk-val" id="cv-torsovert">—</div></div>   <span class="chk-badge" id="cb-torsovert">—</span></div>
+          <div class="chk" id="chk-slouch">      <span class="chk-icon">🪑</span><div class="chk-info"><div class="chk-name">Slouch / Hunch</div>      <div class="chk-val" id="cv-slouch">—</div></div>      <span class="chk-badge" id="cb-slouch">—</span></div>
+        </div>
+      </div>
+
+      <!-- Stats -->
+      <div class="sb-section">
+        <div class="sb-head">Session Stats</div>
+        <div class="stat-grid">
+          <div class="stat-box">          <div class="stat-v" id="stTime">0:00</div>  <div class="stat-l">Session Time</div></div>
+          <div class="stat-box">          <div class="stat-v" id="stFrames">0</div>   <div class="stat-l">Frames</div></div>
+          <div class="stat-box good-box"> <div class="stat-v" id="stGood">0%</div>    <div class="stat-l">Good Posture</div></div>
+          <div class="stat-box bad-box">  <div class="stat-v" id="stBad">0%</div>     <div class="stat-l">Poor Posture</div></div>
+        </div>
+      </div>
+
+      <!-- Monitoring settings -->
+      <div class="sb-section">
+        <div class="sb-head">Monitoring</div>
+        <div class="monitor-section">
+          <div class="toggle-row">
+            <div><div class="tl">Skeleton Overlay</div><div class="ts">Colour-coded by body zone</div></div>
+            <label class="switch"><input type="checkbox" id="skelToggle" checked onchange="drawSkel=this.checked"><div class="track"></div></label>
+          </div>
+          <div class="toggle-row">
+            <div><div class="tl">Alert Banner</div><div class="ts">Top bar warning</div></div>
+            <label class="switch"><input type="checkbox" id="bannerToggle" checked onchange="showBanner=this.checked;if(!this.checked)hideBanner()"><div class="track"></div></label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="tl">Notifications
+                <button onclick="showNotifSetupGuide()" title="Setup guide" style="background:rgba(77,159,255,.15);border:1px solid rgba(77,159,255,.25);color:#4d9fff;border-radius:6px;padding:2px 7px;font-size:10px;cursor:pointer;font-family:Outfit,sans-serif;font-weight:700;margin-left:7px;vertical-align:middle;">⚙ Setup</button>
+              </div>
+              <div class="ts">OS-level alerts via Service Worker</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="notifToggle" onchange="toggleNotif(this)"><div class="track"></div></label>
+          </div>
+          <div class="slider-row">
+            <div><div class="tl">Alert after</div><div class="ts">Seconds of bad posture</div></div>
+            <div class="slider-wrap">
+              <input type="range" id="threshSlider" min="5" max="30" value="10" oninput="sustainThresh=+this.value;document.getElementById('threshVal').textContent=this.value+'s'">
+              <span class="slider-val" id="threshVal">10s</span>
+            </div>
+          </div>
+          <div class="slider-row">
+            <div><div class="tl">Cooldown</div><div class="ts">Min. time between alerts</div></div>
+            <div class="slider-wrap">
+              <input type="range" id="cooldownSlider" min="30" max="300" step="30" value="120" oninput="cooldownMs=this.value*1000;document.getElementById('cooldownVal').textContent=this.value<60?this.value+'s':(this.value/60)+'m'">
+              <span class="slider-val" id="cooldownVal">2m</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tips -->
+      <div class="sb-section">
+        <div class="sb-head">Ergonomic Tips</div>
+        <div class="tips">
+          <div class="tip"><span class="tip-n">01</span>Eyes level with the top third of your screen</div>
+          <div class="tip"><span class="tip-n">02</span>Ears directly above shoulders — no forward jut</div>
+          <div class="tip"><span class="tip-n">03</span>Shoulders back and down, not shrugged or rounded</div>
+          <div class="tip"><span class="tip-n">04</span>Spine neutral — lumbar slightly arched, not collapsed</div>
+          <div class="tip"><span class="tip-n">05</span>Hips at 90°, feet flat, avoid crossing legs</div>
+          <div class="tip"><span class="tip-n">06</span>Stand or stretch for 2 min every 30–45 min</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+<script>
+// ══════════════════════════════════════════════════════
+//  STATE
+// ══════════════════════════════════════════════════════
+let drawSkel=true, showBanner=true, notifEnabled=false;
+let sustainThresh=10, cooldownMs=120000;
+let pose=null, mpCamera=null, mediaStream=null;
+let sessionStart=null, sessionTimer=null;
+let frames=0, goodFrames=0, badFrames=0, smoothScore=0;
+let lastNotifTime=0, badStartTime=null, sustainedSecs=0, notifFired=false;
+let worker=null, workerActive=false, lastLandmarks=null, lastFrameT=0;
+
+const video=document.getElementById('videoEl');
+const canvas=document.getElementById('canvasEl');
+const ctx=canvas.getContext('2d');
+
+// ══════════════════════════════════════════════════════
+//  ANALYSIS LOGIC  (shared between worker blob & main thread)
+//
+//  MediaPipe landmark indices used:
+//   0  = nose
+//   7  = left ear    8  = right ear
+//  11  = left shldr 12  = right shldr
+//  23  = left hip   24  = right hip
+//  13  = left elbow 14  = right elbow  (shoulder rounding proxy)
+// ══════════════════════════════════════════════════════
+const ANALYSIS_FN = `
+function dist2D(a,b){return Math.hypot(b.x-a.x,b.y-a.y);}
+function deg(rad){return Math.round(rad*180/Math.PI);}
+
+function analyzePose(lm,W,H){
+  const nose=lm[0], lEar=lm[7], rEar=lm[8];
+  const lS=lm[11], rS=lm[12];
+  const lH=lm[23], rH=lm[24];
+  const lEl=lm[13], rEl=lm[14];
+  let score=100, checks={}, issues=[], mainIssue=null;
+
+  function addIssue(k,state,val,label,deduct,msg){
+    checks[k]={state,val,label};
+    if(state!=='ok'){score-=deduct; if(!mainIssue)mainIssue=msg; issues.push(msg);}
+  }
+
+  // ── HEAD & NECK ─────────────────────────────────
+  // 1. Head tilt (ear Y diff)
+  if(lEar&&rEar&&lEar.visibility>.3&&rEar.visibility>.3){
+    const d=Math.abs((lEar.y-rEar.y)*H), w=dist2D(lEar,rEar)*W;
+    const a=deg(Math.atan(w>0?d/w:0));
+    if(a<5)       addIssue('headtilt','ok',  a+'° tilt','Good',  0,'');
+    else if(a<12) addIssue('headtilt','warn',a+'° tilt','Slight',10,'Head is slightly tilted to one side.');
+    else          addIssue('headtilt','bad', a+'° tilt','Tilted', 20,'Head is tilted significantly.');
+  }else checks.headtilt={state:'warn',val:'Low vis',label:'??'};
+
+  // 2. Forward head (nose x vs shoulder midpoint x)
+  if(nose&&lS&&rS){
+    const mx=(lS.x+rS.x)/2, off=(nose.x-mx)*W, sw=dist2D(lS,rS)*W;
+    const r=sw>0?Math.abs(off)/sw:0;
+    if(r<.12)      addIssue('fwdhead','ok',  'Aligned',             'Good',   0,'');
+    else if(r<.25) addIssue('fwdhead','warn','Slightly forward',    'Slight', 12,'Head is slightly forward.');
+    else           addIssue('fwdhead','bad', 'Forward head posture','Forward',24,'Forward head posture! Pull chin back.');
+  }
+
+  // 3. Neck angle (nose→shoulder midpoint from vertical)
+  if(nose&&lS&&rS){
+    const mx=(lS.x+rS.x)/2, my=(lS.y+rS.y)/2;
+    const a=deg(Math.abs(Math.atan2((nose.x-mx)*W,-(nose.y-my)*H)));
+    if(a<15)      addIssue('neckangle','ok',  a+'° from vert','Straight',0,'');
+    else if(a<28) addIssue('neckangle','warn',a+'° from vert','Bent',    10,'Neck is bent forward.');
+    else          addIssue('neckangle','bad', a+'° from vert','Hunched',  20,'Neck is hunched — raise your screen!');
+  }
+
+  // 4. Ear–shoulder horizontal alignment
+  const domEar = (lEar?.visibility||0)>(rEar?.visibility||0)?lEar:rEar;
+  const domS   = (lEar?.visibility||0)>(rEar?.visibility||0)?lS:rS;
+  if(domEar&&domS&&domEar.visibility>.35){
+    const off=Math.abs((domEar.x-domS.x)*W), ref=dist2D(lS,rS)*W||100, r=off/ref;
+    if(r<.08)      addIssue('earshldr','ok',  'Aligned',    'Aligned',0,'');
+    else if(r<.18) addIssue('earshldr','warn','Slightly off','Slight', 8,'Ear slightly off shoulder line.');
+    else           addIssue('earshldr','bad', 'Not aligned', 'Off',    16,'Ear is not over the shoulder.');
+  }
+
+  // ── SHOULDERS ───────────────────────────────────
+  // 5. Shoulder level (height difference)
+  if(lS&&rS&&lS.visibility>.4&&rS.visibility>.4){
+    const d=Math.abs((lS.y-rS.y)*H), sw=dist2D(lS,rS)*W;
+    const a=deg(Math.atan(sw>0?d/sw:0));
+    if(a<5)       addIssue('shldrlevel','ok',  a+'° diff','Level',  0,'');
+    else if(a<12) addIssue('shldrlevel','warn',a+'° diff','Uneven', 10,'Shoulders are uneven — relax both sides.');
+    else          addIssue('shldrlevel','bad', a+'° diff','Raised',  18,'One shoulder is raised. Try to level them.');
+  }
+
+  // 6. Shoulder elevation — both shoulders raised toward ears
+  //    Metric: shoulder Y vs ear Y gap relative to head height
+  if(lS&&rS&&lEar&&rEar&&lS.visibility>.4&&rS.visibility>.4){
+    const earMidY = ((lEar.y||0)+(rEar.y||0))/2;
+    const shldrMidY = (lS.y+rS.y)/2;
+    const headH = Math.abs((nose?.y||shldrMidY-0.2)-earMidY)*H || 40;
+    const gap = (shldrMidY-earMidY)*H; // positive = shoulders below ears (normal)
+    const ratio = headH>0 ? gap/headH : 1;
+    if(ratio>.8)      addIssue('shldrelev','ok',  'Relaxed',       'Good',    0,'');
+    else if(ratio>.5) addIssue('shldrelev','warn','Slightly raised','Slight',  8,'Shoulders slightly elevated — relax them down.');
+    else              addIssue('shldrelev','bad', 'Shrugging',      'Shrugged',16,'Shoulders are raised/shrugged. Drop them down.');
+  }
+
+  // 7. Shoulder rounding — elbow x relative to shoulder x
+  //    Rounded: elbows are in front of (same side as camera x) shoulders
+  if(lS&&rS&&lEl&&rEl&&lEl.visibility>.3&&rEl.visibility>.3){
+    // In mirrored camera: rounded shoulders pull elbows toward screen centre
+    const lRound = (lEl.x - lS.x) * W; // negative = elbow behind shoulder
+    const rRound = (rS.x - rEl.x) * W;
+    const avgRound = (lRound + rRound) / 2;
+    const ref = dist2D(lS,rS)*W||100;
+    const r = avgRound/ref;
+    if(r<.05)       addIssue('shldrwidth','ok',  'Open chest',    'Open',   0,'');
+    else if(r<.18)  addIssue('shldrwidth','warn','Slightly round','Slight', 8,'Shoulders slightly rounded. Open your chest.');
+    else            addIssue('shldrwidth','bad', 'Rounded',       'Rounded',16,'Rounded shoulders detected. Pull them back.');
+  }
+
+  // ── SPINE & TORSO ────────────────────────────────
+  // 8. Spine lateral lean — shoulder midpoint x vs hip midpoint x
+  if(lS&&rS&&lH&&rH&&lH.visibility>.35&&rH.visibility>.35){
+    const sMidX=(lS.x+rS.x)/2, hMidX=(lH.x+rH.x)/2;
+    const off=Math.abs((sMidX-hMidX)*W), ref=dist2D(lS,rS)*W||100;
+    const r=off/ref;
+    if(r<.06)      addIssue('spinelean','ok',  'Centred',        'Straight',0,'');
+    else if(r<.15) addIssue('spinelean','warn','Slight lean',    'Lean',    10,'Spine is leaning slightly sideways.');
+    else           addIssue('spinelean','bad', 'Lateral lean',   'Leaning', 18,'You are leaning sideways. Sit centred.');
+  }
+
+  // 9. Torso vertical — angle of shoulder midpoint → hip midpoint from vertical
+  if(lS&&rS&&lH&&rH&&lH.visibility>.35&&rH.visibility>.35){
+    const sMx=(lS.x+rS.x)/2, sMy=(lS.y+rS.y)/2;
+    const hMx=(lH.x+rH.x)/2, hMy=(lH.y+rH.y)/2;
+    const a=deg(Math.abs(Math.atan2((sMx-hMx)*W,(hMy-sMy)*H)));
+    if(a<8)       addIssue('torsovert','ok',  a+'° lean','Upright',0,'');
+    else if(a<18) addIssue('torsovert','warn',a+'° lean','Tilting',10,'Torso is tilting — sit upright.');
+    else          addIssue('torsovert','bad', a+'° lean','Leaning', 20,'Torso is significantly leaned. Straighten up!');
+  }
+
+  // 10. Slouch / upper-back hunch
+  //     Metric: shoulder midpoint Y relative to hip midpoint Y
+  //     When slouching, shoulders come forward & up relative to hips in 2-D side view
+  //     We use shoulder width compression as a proxy: narrow width → hunching forward
+  if(lS&&rS&&lH&&rH&&lH.visibility>.35&&rH.visibility>.35){
+    const sWidth  = dist2D(lS,rS)*W;
+    const hipWidth= dist2D(lH,rH)*W||sWidth;
+    const ratio   = sWidth/hipWidth;
+    // Comfortable upright sitting: shoulders ~same width as hips
+    // Hunching: shoulders appear narrower (curling in)
+    if(ratio>.82)      addIssue('slouch','ok',  'Upright',        'Good',    0,'');
+    else if(ratio>.65) addIssue('slouch','warn','Slight hunch',   'Slouched',10,'Upper back is slightly hunched.');
+    else               addIssue('slouch','bad', 'Hunching',       'Hunched', 20,'Upper back is hunched. Sit up straight!');
+  }
+
+  score=Math.max(0,Math.min(100,Math.round(score)));
+  return {score, checks, mainIssue, issues};
+}
+`;
+
+// ══════════════════════════════════════════════════════
+//  WEB WORKER (inline blob)
+// ══════════════════════════════════════════════════════
+const WORKER_CODE = ANALYSIS_FN + `
+self.onmessage=function(e){
+  if(e.data.type==='analyze'){
+    const {landmarks,W,H}=e.data;
+    if(!landmarks)return;
+    self.postMessage({type:'result',result:analyzePose(landmarks,W,H)});
+  }
+};`;
+
+// eval the analysis function on the main thread too
+eval(ANALYSIS_FN);
+
+function spawnWorker(){
+  try{
+    const blob=new Blob([WORKER_CODE],{type:'application/javascript'});
+    worker=new Worker(URL.createObjectURL(blob));
+    worker.onmessage=e=>{ if(e.data.type==='result'){ renderAnalysis(e.data.result); updateSustained(e.data.result); } };
+    worker.onerror=()=>{ workerActive=false; };
+    workerActive=true;
+    document.getElementById('workerPill').classList.add('active');
+    document.getElementById('workerHud').style.display='flex';
+    toast('Worker Active ⚡','Background analysis on — keeps running when you switch apps.','⚡');
+  }catch(err){ workerActive=false; }
+}
+function killWorker(){
+  worker?.terminate(); worker=null; workerActive=false;
+  document.getElementById('workerPill').classList.remove('active');
+  document.getElementById('workerHud').style.display='none';
+}
+
+// ══════════════════════════════════════════════════════
+//  CAMERA
+// ══════════════════════════════════════════════════════
+async function startCamera(){
+  try{
+    mediaStream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},facingMode:'user'},audio:false});
+    video.srcObject=mediaStream; video.style.display='block'; canvas.style.display='block';
+    document.getElementById('startScreen').style.display='none';
+    document.getElementById('startBtn').style.display='none';
+    document.getElementById('stopBtn').style.display='inline-block';
+    document.getElementById('scoreStrip').style.display='flex';
+    document.getElementById('hud').style.display='flex';
+    document.getElementById('zoneLegend').style.display='flex';
+    setBadge('scan','Loading model…');
+    toast('Loading Model','MediaPipe Pose initialising (~5s)…','⚙️');
+    if(!pose) initPose();
+    mpCamera=new Camera(video,{onFrame:async()=>{ if(pose)await pose.send({image:video}); },width:1280,height:720});
+    mpCamera.start();
+    spawnWorker();
+    sessionStart=Date.now();
+    sessionTimer=setInterval(()=>{
+      const e=Math.floor((Date.now()-sessionStart)/1000);
+      document.getElementById('stTime').textContent=Math.floor(e/60)+':'+String(e%60).padStart(2,'0');
+    },1000);
+    toast('Camera Active ✅','Monitoring head, shoulders & spine. Works while you use other apps!','📷');
+  }catch(e){ toast('Camera Error ❌','Could not access camera. Check browser permissions.','🚫'); }
+}
+
+function stopCamera(){
+  mpCamera?.stop(); mpCamera=null;
+  mediaStream?.getTracks().forEach(t=>t.stop()); mediaStream=null;
+  video.srcObject=null; video.style.display='none'; canvas.style.display='none';
+  document.getElementById('startScreen').style.display='flex';
+  document.getElementById('startBtn').style.display='inline-block';
+  document.getElementById('stopBtn').style.display='none';
+  document.getElementById('scoreStrip').style.display='none';
+  document.getElementById('hud').style.display='none';
+  document.getElementById('zoneLegend').style.display='none';
+  document.getElementById('sustainedOverlay').style.display='none';
+  document.getElementById('sustainedBar').style.display='none';
+  clearInterval(sessionTimer); sessionTimer=null;
+  killWorker(); hideBanner(); resetUI(); setBadge('','Offline');
+}
+
+// ══════════════════════════════════════════════════════
+//  MEDIAPIPE
+// ══════════════════════════════════════════════════════
+function initPose(){
+  pose=new Pose({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}`});
+  pose.setOptions({modelComplexity:1,smoothLandmarks:true,enableSegmentation:false,minDetectionConfidence:.55,minTrackingConfidence:.55});
+  pose.onResults(onResults);
+}
+
+function onResults(results){
+  canvas.width=video.videoWidth||640; canvas.height=video.videoHeight||480;
+  ctx.save(); ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!results.poseLandmarks){ setBadge('scan','Detecting pose…'); ctx.restore(); return; }
+
+  const lm=results.poseLandmarks;
+  lastLandmarks=lm;
+
+  const now=performance.now();
+  document.getElementById('fpsVal').textContent=Math.round(1000/(now-lastFrameT));
+  lastFrameT=now;
+
+  // Zone-coloured skeleton overlay
+  if(drawSkel){
+    // Head/neck connections — blue
+    const headConns=[[0,7],[0,8],[7,11],[8,12]];
+    headConns.forEach(([a,b])=>{
+      if(!lm[a]||!lm[b])return;
+      ctx.beginPath();
+      ctx.moveTo(lm[a].x*canvas.width, lm[a].y*canvas.height);
+      ctx.lineTo(lm[b].x*canvas.width, lm[b].y*canvas.height);
+      ctx.strokeStyle='rgba(77,159,255,.6)'; ctx.lineWidth=2; ctx.stroke();
+    });
+    // Shoulder connections — yellow
+    const shldrConns=[[11,12],[11,13],[12,14]];
+    shldrConns.forEach(([a,b])=>{
+      if(!lm[a]||!lm[b])return;
+      ctx.beginPath();
+      ctx.moveTo(lm[a].x*canvas.width, lm[a].y*canvas.height);
+      ctx.lineTo(lm[b].x*canvas.width, lm[b].y*canvas.height);
+      ctx.strokeStyle='rgba(245,200,66,.65)'; ctx.lineWidth=2.5; ctx.stroke();
+    });
+    // Spine/torso connections — purple
+    const spineConns=[[11,23],[12,24],[23,24]];
+    spineConns.forEach(([a,b])=>{
+      if(!lm[a]||!lm[b])return;
+      ctx.beginPath();
+      ctx.moveTo(lm[a].x*canvas.width, lm[a].y*canvas.height);
+      ctx.lineTo(lm[b].x*canvas.width, lm[b].y*canvas.height);
+      ctx.strokeStyle='rgba(200,124,255,.6)'; ctx.lineWidth=2.5; ctx.stroke();
+    });
+    // Spine centre line (shoulder mid → hip mid)
+    if(lm[11]&&lm[12]&&lm[23]&&lm[24]){
+      const smx=((lm[11].x+lm[12].x)/2)*canvas.width, smy=((lm[11].y+lm[12].y)/2)*canvas.height;
+      const hmx=((lm[23].x+lm[24].x)/2)*canvas.width, hmy=((lm[23].y+lm[24].y)/2)*canvas.height;
+      ctx.beginPath(); ctx.moveTo(smx,smy); ctx.lineTo(hmx,hmy);
+      ctx.strokeStyle='rgba(200,124,255,.85)'; ctx.lineWidth=3;
+      ctx.setLineDash([6,4]); ctx.stroke(); ctx.setLineDash([]);
+    }
+    // Landmarks
+    [0,7,8,11,12,13,14,23,24].forEach(i=>{
+      if(!lm[i]||lm[i].visibility<.3)return;
+      const col=i<=8?'#4d9fff':i<=14?'#f5c842':'#c87cff';
+      ctx.beginPath();
+      ctx.arc(lm[i].x*canvas.width, lm[i].y*canvas.height, 4, 0, 2*Math.PI);
+      ctx.fillStyle=col; ctx.fill();
+      ctx.strokeStyle='rgba(7,8,15,.6)'; ctx.lineWidth=1.5; ctx.stroke();
+    });
+  }
+  ctx.restore();
+
+  const conf=avgVis(lm);
+  document.getElementById('confVal').textContent=(conf*100).toFixed(0)+'%';
+  if(conf<.4){ setBadge('scan','Detecting pose…'); return; }
+
+  frames++;
+  if(workerActive&&worker){
+    worker.postMessage({type:'analyze',landmarks:lm,W:canvas.width,H:canvas.height});
+  }else{
+    const r=analyzePose(lm,canvas.width,canvas.height);
+    renderAnalysis(r); updateSustained(r);
+  }
+}
+
+function avgVis(lm){ return [0,7,8,11,12,23,24].reduce((s,i)=>s+(lm[i]?.visibility||0),0)/7; }
+
+// ══════════════════════════════════════════════════════
+//  SUSTAINED TRACKING
+// ══════════════════════════════════════════════════════
+function updateSustained(result){
+  if(result.score<50){
+    if(!badStartTime){ badStartTime=Date.now(); notifFired=false; }
+    sustainedSecs=(Date.now()-badStartTime)/1000;
+    const pct=Math.min(100,(sustainedSecs/sustainThresh)*100);
+    document.getElementById('sustainedBar').style.display='block';
+    document.getElementById('sustainedFill').style.width=pct+'%';
+    document.getElementById('sustainedFill').style.background=pct<60?'var(--warn)':'var(--bad)';
+    document.getElementById('sustainedOverlay').style.display='flex';
+    document.getElementById('sustainedLabel').textContent='Bad posture for '+Math.round(sustainedSecs)+'s';
+    if(!notifFired&&sustainedSecs>=sustainThresh&&Date.now()-lastNotifTime>=cooldownMs){
+      lastNotifTime=Date.now(); notifFired=true;
+      const body='Bad posture for '+Math.round(sustainedSecs)+'s. '+(result.mainIssue||'Please adjust!');
+      if(notifEnabled&&Notification.permission==='granted') fireOsNotification('🪑 PostureAI Alert', body);
+      toast('Posture Alert 🪑',body,'⚠️');
+    }
+  }else{
+    badStartTime=null; sustainedSecs=0; notifFired=false;
+    document.getElementById('sustainedBar').style.display='none';
+    document.getElementById('sustainedOverlay').style.display='none';
+  }
+}
+
+// ══════════════════════════════════════════════════════
+//  RENDER
+// ══════════════════════════════════════════════════════
+const CKMAP={
+  headtilt: {id:'chk-headtilt', cv:'cv-headtilt', cb:'cb-headtilt'},
+  fwdhead:  {id:'chk-fwdhead',  cv:'cv-fwdhead',  cb:'cb-fwdhead'},
+  neckangle:{id:'chk-neckangle',cv:'cv-neckangle',cb:'cb-neckangle'},
+  earshldr: {id:'chk-earshldr', cv:'cv-earshldr', cb:'cb-earshldr'},
+  shldrlevel:{id:'chk-shldrlevel',cv:'cv-shldrlevel',cb:'cb-shldrlevel'},
+  shldrelev: {id:'chk-shldrelev', cv:'cv-shldrelev', cb:'cb-shldrelev'},
+  shldrwidth:{id:'chk-shldrwidth',cv:'cv-shldrwidth',cb:'cb-shldrwidth'},
+  spinelean: {id:'chk-spinelean', cv:'cv-spinelean', cb:'cb-spinelean'},
+  torsovert: {id:'chk-torsovert', cv:'cv-torsovert', cb:'cb-torsovert'},
+  slouch:    {id:'chk-slouch',    cv:'cv-slouch',    cb:'cb-slouch'},
+};
+
+function renderAnalysis(result){
+  smoothScore=Math.round(smoothScore*.84+result.score*.16);
+  const s=smoothScore;
+  if(s>=70)goodFrames++;else badFrames++;
+  document.getElementById('stFrames').textContent=frames;
+  const tot=goodFrames+badFrames;
+  document.getElementById('stGood').textContent=tot?Math.round(goodFrames/tot*100)+'%':'0%';
+  document.getElementById('stBad').textContent= tot?Math.round(badFrames/tot*100) +'%':'0%';
+
+  const col=s>=70?'var(--good)':s>=45?'var(--warn)':'var(--bad)';
+  const state=s>=70?'good':s>=45?'warn':'bad';
+
+  document.getElementById('scoreFill').style.width=s+'%';
+  document.getElementById('scoreFill').style.background=col;
+  document.getElementById('scoreNum').textContent=s+'%';
+  document.getElementById('scoreNum').style.color=col;
+  document.getElementById('ringFill').style.strokeDashoffset=226-226*s/100;
+  document.getElementById('ringFill').style.stroke=col;
+  document.getElementById('ringNum').textContent=s;
+  document.getElementById('ringNum').style.fill=col;
+
+  setBadge(state==='good'?'on':state, state==='good'?'Good Posture':state==='warn'?'Needs Attention':'Poor Posture');
+
+  const vt=document.getElementById('verdictTitle'), vd=document.getElementById('verdictDesc');
+  if(state==='good'){vt.textContent='✅ Great!';   vt.style.color='var(--good)'; vd.textContent='Head, shoulders and spine all look good!';}
+  else if(state==='warn'){vt.textContent='⚠️ Adjust';  vt.style.color='var(--warn)'; vd.textContent=result.mainIssue||'Minor posture issues detected.';}
+  else{vt.textContent='❌ Fix Now'; vt.style.color='var(--bad)';  vd.textContent=result.mainIssue||'Poor posture. Sit up and pull shoulders back!';}
+
+  if(showBanner&&state==='bad'){
+    const b=document.getElementById('alertBanner');
+    b.style.cssText='display:block;padding:10px 20px;text-align:center;font-size:13px;font-weight:600;animation:bannerPulse 1.8s ease-in-out infinite;background:rgba(255,77,109,.15);color:var(--bad);border-bottom:1px solid rgba(255,77,109,.2)';
+    b.textContent='⚠️  '+(result.mainIssue||'Poor posture — please adjust!');
+  }else if(showBanner&&state==='warn'){
+    const b=document.getElementById('alertBanner');
+    b.style.cssText='display:block;padding:10px 20px;text-align:center;font-size:13px;font-weight:600;animation:bannerPulse 1.8s ease-in-out infinite;background:rgba(245,200,66,.1);color:var(--warn);border-bottom:1px solid rgba(245,200,66,.2)';
+    b.textContent='💛  '+(result.mainIssue||'Slight posture issue.');
+  }else hideBanner();
+
+  for(const[k,ids] of Object.entries(CKMAP)){
+    const c=result.checks?.[k]; if(!c)continue;
+    document.getElementById(ids.id).className='chk '+c.state;
+    document.getElementById(ids.cv).textContent=c.val;
+    const cb=document.getElementById(ids.cb); cb.textContent=c.label; cb.className='chk-badge '+c.state;
+  }
+}
+
+// ══════════════════════════════════════════════════════
+//  VISIBILITY API — background interval when tab hidden
+// ══════════════════════════════════════════════════════
+let bgInterval=null;
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){ if(workerActive&&!bgInterval) bgInterval=setInterval(()=>{ if(lastLandmarks&&worker) worker.postMessage({type:'analyze',landmarks:lastLandmarks,W:canvas.width||640,H:canvas.height||480}); },3000); }
+  else{ clearInterval(bgInterval); bgInterval=null; }
+});
+
+// ══════════════════════════════════════════════════════
+//  SERVICE WORKER — OS-level notifications
+//  Served from /sw.js over http://localhost so it registers
+//  with full origin scope and can fire OS desktop notifications
+//  that appear over ANY active application.
+// ══════════════════════════════════════════════════════
+let swRegistration = null;
+
+async function registerSW() {
+  if (!('serviceWorker' in navigator)) return false;
+  try {
+    // /sw.js is served by the local Node server at http://localhost:3333/sw.js
+    swRegistration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    await navigator.serviceWorker.ready;
+    console.log('[PostureAI] Service Worker registered ✅ scope:', swRegistration.scope);
+    return true;
+  } catch(e) {
+    console.warn('[PostureAI] SW registration failed:', e.message);
+    return false;
+  }
+}
+
+async function fireOsNotification(title, body) {
+  const opts = {
+    body,
+    icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="85">🪑</text></svg>',
+    badge: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="85">🪑</text></svg>',
+    requireInteraction: true,   // stays on screen until user clicks — won't auto-dismiss
+    renotify: true,             // re-fires sound/banner even if same tag is already showing
+    tag: 'posture-alert',       // replaces previous alert instead of stacking
+    silent: false,
+    vibrate: [200, 100, 200],
+    timestamp: Date.now(),
+    actions: [
+      { action: 'fix',    title: '✅ Got it — fixing now' },
+      { action: 'snooze', title: '⏱ Snooze 5 min' }
+    ]
+  };
+
+  // Preferred: Service Worker notification (shows over ALL apps, OS-level)
+  if (swRegistration) {
+    const sw = swRegistration.active || swRegistration.installing || swRegistration.waiting;
+    if (sw) {
+      sw.postMessage({ type: 'NOTIFY', title, options: opts });
+      return;
+    }
+    // Fallback: showNotification directly via registration
+    try { await swRegistration.showNotification(title, opts); return; } catch(_) {}
+  }
+
+  // Final fallback: plain Notification API
+  try { new Notification(title, opts); } catch(_) {
+    new Notification(title, { body, requireInteraction: true, tag: 'posture-alert', renotify: true });
+  }
+}
+
+// ── NOTIFICATION SETUP GUIDE ──────────────────────────
+function showNotifSetupGuide() {
+  const existing = document.getElementById('notifGuide');
+  if (existing) { existing.remove(); return; }
+
+  const guide = document.createElement('div');
+  guide.id = 'notifGuide';
+  guide.style.cssText = `
+    position:fixed; bottom:90px; right:22px; z-index:9999;
+    background:#13141f; border:1px solid #262840; border-left:3px solid #4d9fff;
+    border-radius:14px; padding:16px 18px; width:320px;
+    box-shadow:0 12px 40px rgba(0,0,0,.7); font-size:13px; line-height:1.55;
+    animation:toastUp .4s cubic-bezier(.34,1.56,.64,1);
+  `;
+  guide.innerHTML = `
+    <div style="font-weight:700;font-size:14px;margin-bottom:10px;color:#dde0f0">
+      🔔 Make Notifications Appear Over Other Apps
+    </div>
+    <div style="color:#545870;margin-bottom:12px">Follow these steps to ensure PostureAI alerts pop up while you work in other applications:</div>
+
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <div style="background:#0e0f1a;border-radius:8px;padding:10px 12px;">
+        <div style="color:#4d9fff;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.8px;margin-bottom:4px">Step 1 — Windows Settings</div>
+        <div style="color:#dde0f0;font-size:12px">Open <b>Start → Settings → System → Notifications</b><br>Make sure <b>"Notifications"</b> is turned <b>On</b></div>
+      </div>
+      <div style="background:#0e0f1a;border-radius:8px;padding:10px 12px;">
+        <div style="color:#4d9fff;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.8px;margin-bottom:4px">Step 2 — Allow Edge</div>
+        <div style="color:#dde0f0;font-size:12px">Scroll down to <b>"Microsoft Edge"</b> in the app list → Enable <b>notifications + banners</b></div>
+      </div>
+      <div style="background:#0e0f1a;border-radius:8px;padding:10px 12px;">
+        <div style="color:#4d9fff;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.8px;margin-bottom:4px">Step 3 — Disable Focus Assist</div>
+        <div style="color:#dde0f0;font-size:12px">Check <b>Focus Assist</b> (same Notifications page) — set to <b>"Off"</b> or add Edge to priority apps</div>
+      </div>
+      <div style="background:#0e0f1a;border-radius:8px;padding:10px 12px;">
+        <div style="color:#f5c842;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.8px;margin-bottom:4px">Step 4 — Test It</div>
+        <div style="color:#dde0f0;font-size:12px">Click the button below — switch to another app and check if you see the notification fly out</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-top:14px;">
+      <button onclick="sendTestNotification()" style="flex:1;background:linear-gradient(135deg,#4d9fff,#00e5a0);color:#07080f;border:none;border-radius:8px;padding:9px;font-family:Outfit,sans-serif;font-weight:700;font-size:13px;cursor:pointer;">
+        🧪 Send Test Notification
+      </button>
+      <button onclick="document.getElementById('notifGuide').remove()" style="background:rgba(255,255,255,.06);border:1px solid #262840;color:#545870;border-radius:8px;padding:9px 14px;font-family:Outfit,sans-serif;font-size:13px;cursor:pointer;">
+        ✕
+      </button>
+    </div>
+  `;
+  document.body.appendChild(guide);
+}
+
+async function sendTestNotification() {
+  if (Notification.permission !== 'granted') {
+    toast('Enable Notifications First', 'Toggle notifications on above, then test.', '⚠️');
+    return;
+  }
+  await fireOsNotification('🧪 PostureAI Test', 'If you can see this over your other apps — notifications are working! ✅');
+  toast('Test Sent!', 'Switch to another app now — you should see it fly out.', '🔔');
+}
+
+// ══════════════════════════════════════════════════════
+//  HELPERS
+// ══════════════════════════════════════════════════════
+async function toggleNotif(chk) {
+  if (chk.checked) {
+    const p = await Notification.requestPermission();
+    if (p === 'granted') {
+      notifEnabled = true;
+      const swOk = await registerSW();
+      const method = swOk ? 'Service Worker (OS-level)' : 'Browser API';
+      toast('Notifications On 🔔', `Using ${method}. Alerts after ${sustainThresh}s of bad posture.`, '🔔');
+      // Show setup guide so user can verify Windows settings
+      setTimeout(showNotifSetupGuide, 800);
+    } else {
+      chk.checked = false;
+      toast('Permission Denied', 'Click the 🔔 setup guide button to see how to enable it.', '⚠️');
+    }
+  } else {
+    notifEnabled = false;
+  }
+}
+
+function setBadge(cls,label){ document.getElementById('bdot').className='badge-dot '+cls; document.getElementById('blabel').textContent=label; }
+function hideBanner(){ document.getElementById('alertBanner').style.display='none'; }
+
+function resetUI(){
+  frames=goodFrames=badFrames=smoothScore=0;
+  badStartTime=null; sustainedSecs=0; notifFired=false;
+  document.getElementById('ringFill').style.strokeDashoffset='226';
+  document.getElementById('ringFill').style.stroke='var(--good)';
+  document.getElementById('ringNum').textContent='—';
+  document.getElementById('verdictTitle').textContent='Waiting…';
+  document.getElementById('verdictTitle').style.color='var(--muted)';
+  document.getElementById('verdictDesc').textContent='Start camera to begin full-body posture analysis.';
+  document.getElementById('scoreFill').style.width='0%';
+  document.getElementById('scoreNum').textContent='—';
+  document.getElementById('stTime').textContent='0:00';
+  document.getElementById('stFrames').textContent='0';
+  document.getElementById('stGood').textContent='0%';
+  document.getElementById('stBad').textContent='0%';
+  Object.values(CKMAP).forEach(ids=>{
+    document.getElementById(ids.id).className='chk';
+    document.getElementById(ids.cv).textContent='—';
+    const cb=document.getElementById(ids.cb); cb.textContent='—'; cb.className='chk-badge';
+  });
+}
+
+function toast(title,body,ico){
+  const tc=document.getElementById('toasts');
+  const el=document.createElement('div'); el.className='toast';
+  el.innerHTML=`<div class="toast-ico">${ico}</div><div><div class="toast-title">${title}</div><div class="toast-body">${body}</div></div>`;
+  tc.appendChild(el);
+  setTimeout(()=>{ el.style.transition='.3s'; el.style.opacity='0'; el.style.transform='translateY(12px)'; setTimeout(()=>el.remove(),300); },5500);
+}
+</script>
+</body>
+</html>
